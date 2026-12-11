@@ -261,6 +261,7 @@ function resetValidationState() {
     // Reset state variables
     currentFileId = null;
     setDownloadButtonsState(false);
+    setAtlDownloadButtonsState(null);
     
     // Reset profile selection
     el.profileSelect.value = 'auto';
@@ -517,6 +518,7 @@ function renderDashboard(data) {
     
     // Enable/disable the report download buttons
     setDownloadButtonsState(!!currentFileId);
+    setAtlDownloadButtonsState(currentFileId ? data.atl : null);
 
     renderPreviewTable(data);
     
@@ -629,3 +631,165 @@ el.resetBtn.addEventListener('click', () => {
     el.validateBtn.disabled = false;
     console.log('[STATE] App reset to idle state');
 });
+
+// --- ATL List (FBR Active Taxpayer List) ---
+// The workbook (~170 MB) goes from the browser straight to Vercel Blob; Vercel functions cannot
+// receive bodies over 4.5 MB. Then /atl/build turns it into the snapshot used during validation.
+const ATL_XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+const atlEl = {
+    empty: document.getElementById('atl-empty'),
+    info: document.getElementById('atl-info'),
+    file: document.getElementById('atl-file'),
+    uploaded: document.getElementById('atl-uploaded'),
+    total: document.getElementById('atl-total'),
+    cnic: document.getElementById('atl-cnic'),
+    ntn: document.getElementById('atl-ntn'),
+    browseBtn: document.getElementById('atl-browse-btn'),
+    fileInput: document.getElementById('atl-file-input'),
+    progress: document.getElementById('atl-progress'),
+    progressBar: document.getElementById('atl-progress-bar'),
+    progressText: document.getElementById('atl-progress-text'),
+    message: document.getElementById('atl-message'),
+    downloadFoundBtn: document.getElementById('download-atl-found-btn'),
+    downloadNotFoundBtn: document.getElementById('download-atl-not-found-btn'),
+    reportNote: document.getElementById('atl-report-note')
+};
+
+function formatAtlCount(value) {
+    return typeof value === 'number' ? value.toLocaleString() : '-';
+}
+
+function renderAtlList(list) {
+    if (!list) {
+        atlEl.empty.classList.remove('hidden');
+        atlEl.info.classList.add('hidden');
+        return;
+    }
+    atlEl.file.textContent = list.source_file || '-';
+    atlEl.uploaded.textContent = list.uploaded_at_pkt || '-';
+    atlEl.total.textContent = formatAtlCount(list.total_records);
+    atlEl.cnic.textContent = formatAtlCount(list.unique_cnic);
+    atlEl.ntn.textContent = formatAtlCount(list.unique_ntn);
+    atlEl.empty.classList.add('hidden');
+    atlEl.info.classList.remove('hidden');
+}
+
+function setAtlMessage(message, isError = false) {
+    if (!message) {
+        atlEl.message.textContent = '';
+        atlEl.message.className = 'mt-6 text-sm hidden';
+        return;
+    }
+    atlEl.message.textContent = message;
+    atlEl.message.className = `mt-6 text-sm rounded-lg border px-3 py-2 ${isError ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`;
+}
+
+function setAtlProgress(percent, text) {
+    atlEl.progress.classList.remove('hidden');
+    atlEl.progressBar.style.width = `${percent}%`;
+    atlEl.progressText.textContent = text;
+}
+
+function setAtlBusy(busy) {
+    atlEl.browseBtn.disabled = busy;
+    atlEl.fileInput.disabled = busy;
+    atlEl.browseBtn.classList.toggle('opacity-50', busy);
+    atlEl.browseBtn.classList.toggle('cursor-not-allowed', busy);
+}
+
+async function loadAtlStatus() {
+    try {
+        const response = await fetch(buildApiUrl('/atl/status'), { cache: 'no-store' });
+        const data = await response.json();
+        renderAtlList(data.active ? data.list : null);
+        if (data.error) {
+            setAtlMessage(`ATL list could not be loaded: ${data.error}`, true);
+        }
+    } catch (error) {
+        console.error('[ATL] Status check failed', error);
+        renderAtlList(null);
+        setAtlMessage('ATL list status is not available right now.', true);
+    }
+}
+
+async function handleAtlFile(file) {
+    if (!/\.xlsx$/i.test(file.name || '')) {
+        setAtlMessage('Please choose the ATL workbook as an .xlsx file.', true);
+        return;
+    }
+    setAtlBusy(true);
+    setAtlMessage('', false);
+    setAtlProgress(0, 'Uploading ATL list... 0%');
+    try {
+        const { upload } = await import('@vercel/blob/client');
+        const safeName = file.name.replace(/[^A-Za-z0-9._-]+/g, '_');
+        const blob = await upload(`atl/uploads/${safeName}`, file, {
+            access: 'public',
+            handleUploadUrl: buildApiUrl('/atl/upload-token'),
+            multipart: true,
+            contentType: ATL_XLSX_TYPE,
+            onUploadProgress: ({ percentage }) => {
+                const percent = Math.min(100, Math.round(percentage));
+                setAtlProgress(percent, `Uploading ATL list... ${percent}%`);
+            }
+        });
+
+        setAtlProgress(100, 'Upload complete. Checking the list and building the ATL snapshot (this can take a minute or two)...');
+        const response = await fetch(buildApiUrl('/atl/build'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: blob.url, filename: file.name })
+        });
+        let data = {};
+        try {
+            data = await response.json();
+        } catch {
+            // keep the fallback message below
+        }
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || `ATL build failed (HTTP ${response.status}).`);
+        }
+        renderAtlList(data.list);
+        setAtlMessage('ATL list updated. New validations use this list.', false);
+    } catch (error) {
+        console.error('[ATL] Upload failed', error);
+        setAtlMessage(`${(error && error.message) || 'ATL upload failed.'} The previous ATL list is still active.`, true);
+    } finally {
+        atlEl.progress.classList.add('hidden');
+        atlEl.fileInput.value = '';
+        setAtlBusy(false);
+    }
+}
+
+function setAtlDownloadButtonsState(atl) {
+    const enabled = !!(atl && atl.checked);
+    atlEl.downloadFoundBtn.disabled = !enabled;
+    atlEl.downloadNotFoundBtn.disabled = !enabled;
+    if (atl && !atl.checked) {
+        atlEl.reportNote.textContent = `ATL check not run: ${atl.error || 'no ATL list available'}.`;
+        atlEl.reportNote.classList.remove('hidden');
+    } else {
+        atlEl.reportNote.textContent = '';
+        atlEl.reportNote.classList.add('hidden');
+    }
+}
+
+atlEl.browseBtn.addEventListener('click', () => atlEl.fileInput.click());
+atlEl.fileInput.addEventListener('change', (e) => {
+    if (e.target.files.length) handleAtlFile(e.target.files[0]);
+});
+
+atlEl.downloadFoundBtn.addEventListener('click', () => {
+    if (currentFileId) {
+        window.location.href = buildApiUrl(`/download/atl-found/${currentFileId}`);
+    }
+});
+
+atlEl.downloadNotFoundBtn.addEventListener('click', () => {
+    if (currentFileId) {
+        window.location.href = buildApiUrl(`/download/atl-not-found/${currentFileId}`);
+    }
+});
+
+loadAtlStatus();

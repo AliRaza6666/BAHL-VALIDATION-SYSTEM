@@ -20,6 +20,13 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 
 try:
+    from backend import atl_store
+    from backend.atl_check import FOUND as ATL_FOUND, NOT_FOUND as ATL_NOT_FOUND, apply_atl_check, atl_summary
+except ModuleNotFoundError:
+    import atl_store
+    from atl_check import FOUND as ATL_FOUND, NOT_FOUND as ATL_NOT_FOUND, apply_atl_check, atl_summary
+
+try:
     werkzeug.__version__
 except AttributeError:
     try:
@@ -1139,6 +1146,77 @@ def generate_validation_summary_workbook(rows, results, filename_base: str = 'Va
 
     return passed_stream.getvalue(), rejected_stream.getvalue()
 
+
+ATL_REPORT_COLUMNS = ['ATL_STATUS', 'ATL_ID', 'ATL_NAME', 'NAME_CHECK']
+
+
+def run_atl_check(rows, profile) -> Dict[str, Any]:
+    """ATL check after validation. Any failure here leaves validation results untouched."""
+    try:
+        return apply_atl_check(rows, profile)
+    except Exception as exc:
+        print(f"[ATL] Check failed: {exc}")
+        result = apply_atl_check(rows, profile, loader=lambda: (None, None))
+        result['error'] = str(exc)
+        return result
+
+
+def generate_atl_report(rows, results, atl, headers, atl_status: str) -> bytes:
+    """'ATL Found' / 'ATL Not Found' workbook: the rows with that ATL status, the original columns,
+    the row's validation status, and the ATL columns. A second sheet records which ATL list was used."""
+    normalized_headers = list(headers or [])
+    if not normalized_headers:
+        normalized_headers = ['Column1']
+
+    styles = _build_excel_styles()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'ATL Found' if atl_status == ATL_FOUND else 'ATL Not Found'
+    ws.append(normalized_headers + ['Validation Status', 'Original Row'] + ATL_REPORT_COLUMNS)
+
+    atl_rows = atl.get('rows', [])
+    for idx, row in enumerate(rows):
+        if idx >= len(results) or idx >= len(atl_rows):
+            break
+        atl_row = atl_rows[idx]
+        if atl_row['atl_status'] != atl_status:
+            continue
+        original_row = row.get('_meta', {}).get('original_row', idx + 2)
+        ws.append([row.get(h, '') for h in normalized_headers] + [
+            results[idx]['status'], original_row, atl_row['atl_status'], atl_row['atl_id'],
+            atl_row['atl_name'], atl_row['atl_name_check']])
+
+    _apply_sheet_styling(ws, styles)
+    status_col = len(normalized_headers)
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+        for cell, good in ((row[status_col], row[status_col].value == 'PASS'),
+                           (row[status_col + 2], row[status_col + 2].value == ATL_FOUND)):
+            cell.fill = styles['status_valid_fill'] if good else styles['status_invalid_fill']
+            cell.font = styles['status_valid_font'] if good else styles['status_invalid_font']
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    info = atl.get('list') or {}
+    ws_info = wb.create_sheet('ATL List')
+    ws_info.append(['Metric', 'Value'])
+    for label, value in [
+        ('ATL list file', info.get('source_file') or 'No ATL list uploaded'),
+        ('ATL list uploaded (PKT)', info.get('uploaded_at_pkt') or ''),
+        ('ATL total records', info.get('total_records') if info.get('total_records') is not None else ''),
+        ('ATL CNIC count', info.get('unique_cnic') if info.get('unique_cnic') is not None else ''),
+        ('ATL NTN count', info.get('unique_ntn') if info.get('unique_ntn') is not None else ''),
+        ('FBR updated on', info.get('fbr_updated_on') or 'Not provided by FBR'),
+        ('Rows in this report', ws.max_row - 1),
+        ('ATL check note', atl.get('error') or ''),
+    ]:
+        ws_info.append([label, value])
+    _apply_sheet_styling(ws_info, styles)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output.getvalue()
+
+
 @app.route('/health', methods=['GET'])
 def health():
     return jsonify({"status": "ok"})
@@ -1249,6 +1327,15 @@ def validate_endpoint():
     passed_report, rejected_report = generate_validated_excel_streams(rows, results, headers, active_profile)
     validation_summary = generate_validation_summary_workbook(rows, results, file_name_base)
 
+    # ATL check (FBR Active Taxpayer List): runs after validation, never changes PASS/FAIL
+    atl = run_atl_check(rows, active_profile)
+    try:
+        atl_found_report = generate_atl_report(rows, results, atl, headers, ATL_FOUND)
+        atl_not_found_report = generate_atl_report(rows, results, atl, headers, ATL_NOT_FOUND)
+    except Exception as exc:
+        print(f"[ATL] Report generation failed: {exc}")
+        atl_found_report = atl_not_found_report = None
+
     # Cache the resulting byte streams with original filename
     passed_count = sum(1 for r in results if r['status'] == 'PASS')
     rejected_count = sum(1 for r in results if r['status'] == 'FAIL')
@@ -1262,7 +1349,9 @@ def validate_endpoint():
         "passed_count": passed_count,
         "rejected_count": rejected_count,
         "total_count": len(rows),
-        "full_results": results  # Store full results, not just first 20
+        "full_results": results,  # Store full results, not just first 20
+        "atl_found_report": atl_found_report,
+        "atl_not_found_report": atl_not_found_report,
     }
 
     # Generate summary lists
@@ -1304,7 +1393,8 @@ def validate_endpoint():
             "passed": VALIDATED_FILES_CACHE[file_id]["passed_count"],
             "rejected": VALIDATED_FILES_CACHE[file_id]["rejected_count"],
             "errors_breakdown": error_breakdown
-        }
+        },
+        "atl": atl_summary(atl)
     })
 
 @app.route('/api/analyze', methods=['POST'])
@@ -1377,6 +1467,83 @@ def download_rejected(file_id):
 @app.route('/api/download/rejected/<file_id>', methods=['GET'])
 def download_rejected_api(file_id):
     return download_rejected(file_id)
+
+
+def _send_cached_report(file_id, key, download_name, missing_message):
+    if file_id not in VALIDATED_FILES_CACHE:
+        return "File not found or expired", 404
+
+    report_bytes = VALIDATED_FILES_CACHE[file_id].get(key)
+    if not report_bytes:
+        return missing_message, 404
+
+    return send_file(
+        io.BytesIO(report_bytes),
+        as_attachment=True,
+        download_name=download_name,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+@app.route('/download/atl-found/<file_id>', methods=['GET'])
+def download_atl_found(file_id):
+    return _send_cached_report(file_id, 'atl_found_report', 'atl_found_records.xlsx',
+                               'ATL Found report not available')
+
+
+@app.route('/api/download/atl-found/<file_id>', methods=['GET'])
+def download_atl_found_api(file_id):
+    return download_atl_found(file_id)
+
+
+@app.route('/download/atl-not-found/<file_id>', methods=['GET'])
+def download_atl_not_found(file_id):
+    return _send_cached_report(file_id, 'atl_not_found_report', 'atl_not_found_records.xlsx',
+                               'ATL Not Found report not available')
+
+
+@app.route('/api/download/atl-not-found/<file_id>', methods=['GET'])
+def download_atl_not_found_api(file_id):
+    return download_atl_not_found(file_id)
+
+
+# --- ATL list (FBR Active Taxpayer List) ---
+# The browser uploads the workbook straight to Vercel Blob (api/atl/upload-token.js issues the
+# client token), then calls /atl/build with the blob URL. No auth checks, by decision.
+
+@app.route('/atl/status', methods=['GET'])
+def atl_status_endpoint():
+    return jsonify({"success": True, **atl_store.status()})
+
+
+@app.route('/api/atl/status', methods=['GET'])
+def atl_status_api_endpoint():
+    return atl_status_endpoint()
+
+
+@app.route('/atl/build', methods=['POST'])
+def atl_build_endpoint():
+    payload = request.get_json(silent=True) or {}
+    upload_url = str(payload.get('url') or '').strip()
+    filename = str(payload.get('filename') or '').strip()
+    if not upload_url:
+        return jsonify({"success": False, "message": "Missing 'url' of the uploaded ATL workbook"}), 400
+
+    print(f"[ATL] Build requested for {filename or upload_url}")
+    try:
+        info = atl_store.build_and_activate(upload_url, filename or None)
+    except atl_store.AtlBuildError as exc:
+        print(f"[ATL] Build failed: {exc.message}")
+        return jsonify({"success": False, "message": exc.message}), exc.status
+    except Exception as exc:
+        print(f"[ATL] Build failed: {exc}")
+        return jsonify({"success": False, "message": f"ATL build failed: {exc}"}), 500
+    return jsonify({"success": True, "list": info})
+
+
+@app.route('/api/atl/build', methods=['POST'])
+def atl_build_api_endpoint():
+    return atl_build_endpoint()
 
 if __name__ == '__main__':
     print('Backend module executed directly. Use a WSGI or serverless runtime to host this app.')

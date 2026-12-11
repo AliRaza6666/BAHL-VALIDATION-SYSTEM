@@ -24,3 +24,7 @@ dist-ssr
 *.sw?
 
 .vercel
+
+# ATL snapshot CLI output (scripts/atl/build_snapshot.py)
+/out/
+*.npz

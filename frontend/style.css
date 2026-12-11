@@ -296,3 +296,41 @@ td.invalid-cell:hover::before {
 #download-rejected-btn:hover:not(:disabled) {
     background-color: #991b1b !important;
 }
+
+/* ATL report buttons (same behaviour as the Passed/Rejected buttons) */
+#download-atl-found-btn,
+#download-atl-not-found-btn {
+    color: #ffffff !important;
+    opacity: 1;
+    background-image: none !important;
+    transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+#download-atl-found-btn:not(:disabled) {
+    background-color: #1d4ed8 !important;
+}
+
+#download-atl-not-found-btn:not(:disabled) {
+    background-color: #b45309 !important;
+}
+
+#download-atl-found-btn:hover:not(:disabled),
+#download-atl-not-found-btn:hover:not(:disabled) {
+    opacity: 0.95;
+    transform: translateY(-1px);
+}
+
+#download-atl-found-btn:hover:not(:disabled) {
+    background-color: #1e40af !important;
+}
+
+#download-atl-not-found-btn:hover:not(:disabled) {
+    background-color: #92400e !important;
+}
+
+#download-atl-found-btn:disabled,
+#download-atl-not-found-btn:disabled {
+    background-color: #9ca3af !important;
+    opacity: 0.75;
+    cursor: not-allowed;
+}
