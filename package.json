@@ -1,0 +1,12 @@
+{
+  "name": "bahl-validation-system",
+  "private": true,
+  "type": "module",
+  "description": "Node parts of the ATL list feature: the Blob upload-token function (api/atl/upload-token.js) and the CLI fallback (scripts/atl/upload_snapshot.mjs). The page itself is in frontend/.",
+  "scripts": {
+    "atl:upload": "node scripts/atl/upload_snapshot.mjs out"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  }
+}

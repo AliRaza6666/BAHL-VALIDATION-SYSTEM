@@ -179,9 +179,53 @@
                     <button id="download-passed-btn" class="w-full sm:w-auto bg-[#006B3F] text-white font-bold px-6 py-3 rounded-lg shadow-md transition duration-150">Download Passed Records</button>
                     <button id="download-rejected-btn" class="w-full sm:w-auto bg-[#B91C1C]  text-white font-bold px-6 py-3 rounded-lg shadow-md transition duration-150">Download Rejected Records</button>
                 </div>
+                <div class="flex flex-col sm:flex-row items-center justify-center gap-4 mb-3">
+                    <button id="download-atl-found-btn" class="w-full sm:w-auto text-white font-bold px-6 py-3 rounded-lg shadow-md transition duration-150" disabled>Download ATL Found</button>
+                    <button id="download-atl-not-found-btn" class="w-full sm:w-auto text-white font-bold px-6 py-3 rounded-lg shadow-md transition duration-150" disabled>Download ATL Not Found</button>
+                </div>
+                <p id="atl-report-note" class="text-sm text-gray-500 hidden"></p>
                 <p class="text-sm text-gray-600">Passed report contains only fully validated rows. Rejected report contains only rows containing validation errors.</p>
                 <button id="reset-btn" class="mt-6 text-[#0E8348] hover:text-[#0A6B3B] font-semibold text-sm transition">Upload New File</button>
             </div>
+        </section>
+        <!-- ATL List (FBR Active Taxpayer List) -->
+        <section id="atl-section" class="bg-white border border-gray-200 rounded-2xl p-8 custom-shadow mt-8">
+            <h4 class="font-bold text-gray-900 mb-4 text-sm uppercase tracking-wider">ATL List</h4>
+            <p id="atl-empty" class="text-sm text-gray-500">No ATL list uploaded yet</p>
+            <div id="atl-info" class="bg-gray-50 border border-gray-200 rounded-xl p-4 flex flex-col gap-3 text-left hidden">
+                <div class="flex justify-between text-sm border-b border-gray-200 pb-2">
+                    <span class="text-gray-500 font-medium">File Name:</span>
+                    <span id="atl-file" class="font-semibold text-gray-900">-</span>
+                </div>
+                <div class="flex justify-between text-sm border-b border-gray-200 pb-2">
+                    <span class="text-gray-500 font-medium">Uploaded (PKT):</span>
+                    <span id="atl-uploaded" class="font-semibold text-gray-900">-</span>
+                </div>
+                <div class="flex justify-between text-sm border-b border-gray-200 pb-2">
+                    <span class="text-gray-500 font-medium">Total Records:</span>
+                    <span id="atl-total" class="font-semibold text-gray-900">-</span>
+                </div>
+                <div class="flex justify-between text-sm border-b border-gray-200 pb-2">
+                    <span class="text-gray-500 font-medium">CNIC Count:</span>
+                    <span id="atl-cnic" class="font-semibold text-gray-900">-</span>
+                </div>
+                <div class="flex justify-between text-sm">
+                    <span class="text-gray-500 font-medium">NTN Count:</span>
+                    <span id="atl-ntn" class="font-semibold text-gray-900">-</span>
+                </div>
+            </div>
+            <div class="mt-6 flex flex-col sm:flex-row items-center gap-3">
+                <button id="atl-browse-btn" class="bg-white border border-gray-300 px-4 py-2 rounded-lg hover:border-emerald-500 hover:text-emerald-600 transition-all duration-200" type="button">Upload ATL List</button>
+                <span class="text-sm text-gray-500">FBR Active Taxpayer List workbook (.xlsx)</span>
+                <input type="file" id="atl-file-input" accept=".xlsx" hidden>
+            </div>
+            <div id="atl-progress" class="mt-6 hidden">
+                <div class="h-2.5 w-full bg-gray-200 rounded-full overflow-hidden mb-3">
+                    <div id="atl-progress-bar" class="h-full bg-emerald-500 w-0 transition-all duration-300 ease-out"></div>
+                </div>
+                <div id="atl-progress-text" class="text-sm font-bold text-emerald-600"></div>
+            </div>
+            <div id="atl-message" class="mt-6 text-sm hidden" role="status" aria-live="polite"></div>
         </section>
     </main>
 
